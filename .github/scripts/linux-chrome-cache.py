@@ -3,7 +3,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 repo=os.environ['CACHE_REPO']
 key=base64.b64decode(os.environ['CACHE_KEY'],validate=True)
-profile=Path('/home/chromeuser/.config/google-chrome')
+profile=Path('/home/chromeuser/.config/linux-chrome-profile')
 asset='linux-chrome-session.enc'
 tag='linux-chrome-state'
 def gh(*args):

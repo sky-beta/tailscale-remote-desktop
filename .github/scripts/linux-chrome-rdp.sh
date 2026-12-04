@@ -43,7 +43,7 @@ export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_CACHE_HOME="$HOME/.cache"
 mkdir -p "$XDG_CACHE_HOME"
-exec /usr/bin/google-chrome-stable --password-store=basic --no-first-run --disable-dev-shm-usage --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 "$@" >> "$XDG_CACHE_HOME/chrome-launch.log" 2>&1
+exec /usr/bin/google-chrome-stable --user-data-dir="$HOME/.config/linux-chrome-profile" --password-store=basic --no-first-run --disable-dev-shm-usage --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 "$@" >> "$XDG_CACHE_HOME/chrome-launch.log" 2>&1
 BROWSER
   sudo chmod 755 /usr/local/bin/linux-chrome
   sudo tee /usr/share/xfce4/helpers/linux-chrome.desktop >/dev/null <<'HELPER'
