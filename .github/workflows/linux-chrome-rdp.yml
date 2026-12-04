@@ -1,0 +1,39 @@
+name: Linux Chrome Desktop (on demand)
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        type: choice
+        description: Desktop duration in minutes
+        options: ['30', '60', '120', '240', '330']
+        default: '120'
+permissions:
+  contents: read
+concurrency:
+  group: linux-chrome-desktop
+  cancel-in-progress: false
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ secrets.CHROME_RDP_CACHE_TOKEN }}
+      CACHE_REPO: ${{ vars.CHROME_RDP_CACHE_REPO }}
+      CACHE_KEY: ${{ secrets.CHROME_RDP_CACHE_KEY }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install Linux desktop and Chrome
+        env:
+          DESKTOP_PASSWORD: ${{ secrets.CHROME_RDP_DESKTOP_PASSWORD }}
+        run: bash .github/scripts/linux-chrome-rdp.sh install
+      - name: Connect Tailscale
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          hostname: linux-chrome-rdp-${{ github.run_id }}
+          args: --accept-dns=false
+      - name: Open desktop on Tailscale only
+        run: bash .github/scripts/linux-chrome-rdp.sh serve '${{ inputs.duration_minutes }}'
+      - name: Save encrypted browser session
+        if: always()
+        run: bash .github/scripts/linux-chrome-rdp.sh save
