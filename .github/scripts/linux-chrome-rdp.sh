@@ -90,6 +90,7 @@ verify)
     pgrep -u "$(id -u)" -x xfce4-session >/dev/null
     pgrep -u "$(id -u)" -x xfwm4 >/dev/null
     pgrep -u "$(id -u)" -x xfdesktop >/dev/null
+    export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CONFIG_DIRS=/etc/xdg
     dbus-run-session -- exo-open --launch WebBrowser about:blank
     sleep 5
     curl --fail --silent http://127.0.0.1:9222/json/version | grep -q "Chrome/"
