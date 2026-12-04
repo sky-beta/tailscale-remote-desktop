@@ -5,8 +5,11 @@ case "$mode" in
 install)
   sudo systemctl mask xrdp.service
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xfce4-session xfconf xfce4-terminal xrdp xorgxrdp dbus-x11 xvfb xauth python3-cryptography
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xfce4-session xfconf xfce4-terminal xrdp xorgxrdp dbus-x11 xvfb xauth python3-cryptography fontconfig fonts-noto-cjk fonts-noto-color-emoji
   sudo systemctl stop xrdp
+  sudo fc-cache -f
+  fc-match ":lang=zh-cn" | tee "$RUNNER_TEMP/chinese-font-check.txt"
+  grep -qi "Noto.*CJK" "$RUNNER_TEMP/chinese-font-check.txt"
   curl -fLsS --retry 3 https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb
   sudo apt-get install -y /tmp/chrome.deb
   sudo useradd -m -s /bin/bash chromeuser
