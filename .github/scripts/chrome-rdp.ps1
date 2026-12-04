@@ -4,6 +4,8 @@ Set-StrictMode -Version Latest
 $script:ChromeProfileRoot = if ($env:CHROME_PROFILE) { $env:CHROME_PROFILE } else { 'C:\ChromeRdpProfile' }
 $script:Port = 9222
 $script:CacheTag = 'chrome-state-cache'
+$script:CacheIndex = 'cache/manifest.json'
+$script:PruneCache = $true
 $script:ReadyFile = Join-Path $env:RUNNER_TEMP 'chrome-rdp-configured'
 
 function Invoke-GhJson([string[]]$Arguments) {
@@ -166,7 +168,7 @@ function Unprotect-State([string]$Path) {
     return ,$plain
 }
 function Get-Manifest {
-    $text=& gh api "repos/$env:CHROME_CACHE_REPO/contents/cache/manifest.json" 2>$null
+    $text=& gh api "repos/$env:CHROME_CACHE_REPO/contents/$script:CacheIndex" 2>$null
     if ($LASTEXITCODE -ne 0) {
         $repo=Invoke-GhJson @('api',"repos/$env:CHROME_CACHE_REPO")
         if (!$repo.private) { throw 'Private cache is unavailable.' }
@@ -199,13 +201,14 @@ function Publish-Cache([string]$Kind,[byte[]]$Bytes) {
         if ($current.sha) { $body.sha=$current.sha }
         $bodyPath=Join-Path $env:RUNNER_TEMP 'chrome-cache-manifest-request.json'
         [IO.File]::WriteAllText($bodyPath,(ConvertTo-Json $body -Depth 100))
-        & gh api --method PUT "repos/$env:CHROME_CACHE_REPO/contents/cache/manifest.json" --input $bodyPath 1>$null 2>$null
+        & gh api --method PUT "repos/$env:CHROME_CACHE_REPO/contents/$script:CacheIndex" --input $bodyPath 1>$null 2>$null
         if ($LASTEXITCODE -eq 0) { $written=$true; break }
     }
     if (!$written) { throw 'Cache pointer update failed; the old snapshot remains valid.' }
     $keep=@($current.value.Values | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('asset') } | ForEach-Object { $_.asset })
     $release=Invoke-GhJson @('api',"repos/$env:CHROME_CACHE_REPO/releases/tags/$script:CacheTag")
     foreach ($old in $release.assets) {
+        if (!$script:PruneCache) { break }
         if ($old.name -match '^chrome-(portable|full)-[0-9a-z-]+\.enc$' -and $old.name -notin $keep) {
             & gh api --method DELETE "repos/$env:CHROME_CACHE_REPO/releases/assets/$($old.id)" 1>$null 2>$null
         }
@@ -317,20 +320,61 @@ function Verify-Cache {
     Protect-State $expected $encrypted
     $actual=Unprotect-State $encrypted
     if ([Convert]::ToBase64String($actual) -ne [Convert]::ToBase64String($expected)) { throw 'AES-GCM round trip failed.' }
+    $tampered=[IO.File]::ReadAllBytes($encrypted); $tampered[$tampered.Length-1]=$tampered[$tampered.Length-1] -bxor 1
+    $tamperFile=Join-Path $env:RUNNER_TEMP 'chrome-tampered.enc'; [IO.File]::WriteAllBytes($tamperFile,$tampered)
+    $rejected=$false
+    try { $null=Unprotect-State $tamperFile } catch { $rejected=$true }
+    if (!$rejected) { throw 'AES-GCM did not reject a corrupted snapshot.' }
+    $listener=[Net.HttpListener]::new()
+    $tcp=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0); $tcp.Start()
+    $testPort=$tcp.LocalEndpoint.Port; $tcp.Stop()
+    $testUrl="http://127.0.0.1:$testPort/"
+    $listener.Prefixes.Add($testUrl); $listener.Start()
+    $server=Start-ThreadJob -ArgumentList $listener -ScriptBlock {
+        param($listener)
+        try {
+            while ($listener.IsListening) {
+                $context=$listener.GetContext()
+                $bytes=[Text.Encoding]::UTF8.GetBytes('<!doctype html><title>Session cache test</title>')
+                $context.Response.ContentType='text/html'; $context.Response.ContentLength64=$bytes.Length
+                $context.Response.OutputStream.Write($bytes,0,$bytes.Length); $context.Response.Close()
+            }
+        } catch { }
+    }
     try {
         Start-Headless $script:ChromeProfileRoot
         $cdp=Open-Cdp
         try {
             $null=Invoke-Cdp $cdp 'Storage.setCookies' @{ cookies=@(@{name='chrome_rdp_probe';value='portable';domain='example.invalid';path='/';secure=$true;httpOnly=$true}) }
+            $target=(Invoke-Cdp $cdp 'Target.createTarget' @{url=$testUrl}).targetId
+            $session=(Invoke-Cdp $cdp 'Target.attachToTarget' @{targetId=$target;flatten=$true}).sessionId
+            try {
+                $stored=$false
+                for ($i=0; $i -lt 20; $i++) {
+                    $result=Invoke-Cdp $cdp 'Runtime.evaluate' @{expression="location.origin==='$($testUrl.TrimEnd('/'))' && (localStorage.setItem('probe','local-ok'),sessionStorage.setItem('probe','session-ok'),true)";returnByValue=$true} $session
+                    if ($result.result.ContainsKey('value') -and $result.result.value -eq $true) { $stored=$true; break }
+                    Start-Sleep -Milliseconds 250
+                }
+                if (!$stored) { throw 'Local test page storage setup failed.' }
+            } finally { $null=Invoke-Cdp $cdp 'Target.detachFromTarget' @{sessionId=$session} }
         } finally { Close-Cdp $cdp }
         $state=Export-PortableState
         if (!($state.cookies | Where-Object { $_.name -eq 'chrome_rdp_probe' -and $_.value -eq 'portable' })) { throw 'Chrome cookie export failed.' }
+        if (!($state.pages | Where-Object { $_.url -eq $testUrl -and $_.local['probe'] -eq 'local-ok' -and $_.session['probe'] -eq 'session-ok' })) { throw 'Website storage export failed.' }
         Stop-Chrome
+        $archive=New-ProfileArchive
         $script:ChromeProfileRoot=Join-Path $env:RUNNER_TEMP ('chrome-verify-restored-'+[Guid]::NewGuid().ToString('N'))
+        Restore-ProfileArchive $archive
         Start-Headless $script:ChromeProfileRoot
         Restore-PortableState $state
-        $restored=Export-PortableState
+        $restored=$null
+        for ($i=0; $i -lt 20; $i++) {
+            $restored=Export-PortableState
+            if ($restored.pages | Where-Object { $_.url -eq $testUrl -and $_.local['probe'] -eq 'local-ok' -and $_.session['probe'] -eq 'session-ok' }) { break }
+            Start-Sleep -Milliseconds 250
+        }
         if (!($restored.cookies | Where-Object { $_.name -eq 'chrome_rdp_probe' -and $_.value -eq 'portable' })) { throw 'Chrome cookie restore on new profile failed.' }
+        if (!($restored.pages | Where-Object { $_.url -eq $testUrl -and $_.local['probe'] -eq 'local-ok' -and $_.session['probe'] -eq 'session-ok' })) { throw 'Website storage restore failed.' }
         Ensure-CacheRelease
         $name='chrome-probe-'+[Guid]::NewGuid().ToString('N')+'.enc'
         $probe=Join-Path $env:RUNNER_TEMP $name
@@ -344,9 +388,25 @@ function Verify-Cache {
         $release=Invoke-GhJson @('api',"repos/$env:CHROME_CACHE_REPO/releases/tags/$script:CacheTag")
         $asset=$release.assets | Where-Object { $_.name -eq $name } | Select-Object -First 1
         if ($asset) { $null=Invoke-GhJson @('api','--method','DELETE',"repos/$env:CHROME_CACHE_REPO/releases/assets/$($asset.id)") }
-        Write-Output 'Verified: AES-GCM encryption, Chrome cookie export/import across profiles, PRIVATE repository upload/download. No RDP was opened.'
-        'Chrome 会话加密、跨配置恢复和私有仓库存取测试通过；未开放 RDP。' | Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-    } finally { try { Stop-Chrome } catch { }; $script:ChromeProfileRoot=$original }
+        $script:CacheIndex="cache/validation-$env:GITHUB_RUN_ID.json"; $script:PruneCache=$false
+        Publish-Cache 'portable' $expected
+        $manifest=Get-Manifest
+        if ([Convert]::ToBase64String((Read-Cache $manifest.value.portable)) -ne [Convert]::ToBase64String($expected)) { throw 'Cache manifest round trip failed.' }
+        $release=Invoke-GhJson @('api',"repos/$env:CHROME_CACHE_REPO/releases/tags/$script:CacheTag")
+        $asset=$release.assets | Where-Object { $_.name -eq $manifest.value.portable.asset } | Select-Object -First 1
+        if ($asset) { $null=Invoke-GhJson @('api','--method','DELETE',"repos/$env:CHROME_CACHE_REPO/releases/assets/$($asset.id)") }
+        $request=Join-Path $env:RUNNER_TEMP 'chrome-validation-cleanup.json'
+        [IO.File]::WriteAllText($request,(ConvertTo-Json @{message='Remove completed cache validation pointer';sha=$manifest.sha;branch='main'}))
+        $null=Invoke-GhJson @('api','--method','DELETE',"repos/$env:CHROME_CACHE_REPO/contents/$script:CacheIndex",'--input',$request)
+        Write-Output 'Verified: cookies, localStorage, sessionStorage, profile archive, authenticated encryption, PRIVATE asset and manifest round trips. No RDP was opened.'
+        'Cookie、网页本地存储、会话存储、完整配置归档、加密和私有缓存索引测试通过；未开放 RDP。' | Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+    } finally {
+        try { Stop-Chrome } catch { }
+        $listener.Stop(); $listener.Close()
+        $server | Stop-Job; $server | Remove-Job -Force
+        $script:ChromeProfileRoot=$original
+        $script:CacheIndex='cache/manifest.json'; $script:PruneCache=$true
+    }
 }
 
 switch ($Mode) {
