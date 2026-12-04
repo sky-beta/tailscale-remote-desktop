@@ -26,6 +26,8 @@ jobs:
         env:
           DESKTOP_PASSWORD: ${{ secrets.CHROME_RDP_DESKTOP_PASSWORD }}
         run: bash .github/scripts/linux-chrome-rdp.sh install
+      - name: Verify XFCE desktop startup
+        run: bash .github/scripts/linux-chrome-rdp.sh verify
       - name: Connect Tailscale
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
         with:

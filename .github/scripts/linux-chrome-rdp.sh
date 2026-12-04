@@ -5,7 +5,7 @@ case "$mode" in
 install)
   sudo systemctl mask xrdp.service
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xfce4-terminal xrdp xorgxrdp dbus-x11 python3-cryptography
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xfce4-session xfconf xfce4-terminal xrdp xorgxrdp dbus-x11 xvfb xauth python3-cryptography
   sudo systemctl stop xrdp
   curl -fLsS --retry 3 https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb
   sudo apt-get install -y /tmp/chrome.deb
@@ -13,12 +13,37 @@ install)
   test -n "$DESKTOP_PASSWORD"
   printf 'chromeuser:%s\n' "$DESKTOP_PASSWORD" | sudo chpasswd
   sudo adduser xrdp ssl-cert
-  printf 'exec dbus-run-session -- startxfce4\n' | sudo tee /home/chromeuser/.xsession >/dev/null
+  sudo tee /home/chromeuser/.xsession >/dev/null <<'SESSION'
+#!/bin/sh
+unset DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+export XDG_CONFIG_DIRS=/etc/xdg
+export XDG_DATA_DIRS=/usr/local/share:/usr/share
+export XDG_CURRENT_DESKTOP=XFCE
+export XDG_SESSION_DESKTOP=xfce
+export DESKTOP_SESSION=xfce
+exec dbus-run-session -- /usr/bin/startxfce4
+SESSION
+  sudo chmod 755 /home/chromeuser/.xsession
+  test -f /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml
   sudo install -d -o chromeuser -g chromeuser /home/chromeuser/.config/autostart
   printf '[Desktop Entry]\nType=Application\nName=Chrome\nExec=google-chrome-stable --password-store=basic --no-first-run\n' | sudo tee /home/chromeuser/.config/autostart/chrome.desktop >/dev/null
   sudo --preserve-env=GH_TOKEN,CACHE_REPO,CACHE_KEY python3 .github/scripts/linux-chrome-cache.py restore
   sudo chown -R chromeuser:chromeuser /home/chromeuser
   touch "$RUNNER_TEMP/linux-chrome-ready"
+  ;;
+verify)
+  # Exercise the same startup file with intentionally invalid inherited XDG settings.
+  sudo -u chromeuser timeout 40 xvfb-run -a sh -c '
+    export XDG_CONFIG_DIRS=/invalid-inherited-config
+    "$HOME/.xsession" > "$HOME/desktop-test.log" 2>&1 &
+    sleep 15
+    pgrep -u "$(id -u)" -x xfce4-session >/dev/null
+    pgrep -u "$(id -u)" -x xfwm4 >/dev/null
+    pgrep -u "$(id -u)" -x xfdesktop >/dev/null
+  ' || { sudo cat /home/chromeuser/desktop-test.log; exit 1; }
+  sudo pkill -TERM -u chromeuser || true
+  sleep 3
+  echo 'XFCE session, window manager and desktop verified'
   ;;
 serve)
   ip=$(tailscale ip -4)
