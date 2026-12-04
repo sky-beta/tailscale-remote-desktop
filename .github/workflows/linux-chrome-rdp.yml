@@ -28,6 +28,13 @@ jobs:
         run: bash .github/scripts/linux-chrome-rdp.sh install
       - name: Verify XFCE desktop startup
         run: bash .github/scripts/linux-chrome-rdp.sh verify
+      - name: Upload video playback measurements
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-video-benchmark
+          path: /tmp/video-benchmark.json
+          if-no-files-found: ignore
       - name: Connect Tailscale
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
         with:

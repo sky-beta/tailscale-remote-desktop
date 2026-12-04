@@ -179,6 +179,9 @@ screen mode id:i:2
 session bpp:i:32
 autoreconnection enabled:i:1
 redirectclipboard:i:1
+audiomode:i:0
+audioqualitymode:i:1
+audiocapturemode:i:0
 gatewayusagemethod:i:0
 "@ | Set-Content -LiteralPath $rdp -Encoding Unicode
     Start-Process (Join-Path $env:SystemRoot 'System32\mstsc.exe') -ArgumentList "`"$rdp`""

@@ -5,13 +5,18 @@ case "$mode" in
 install)
   sudo systemctl mask xrdp.service
   sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xfce4-session xfconf xfce4-terminal xrdp xorgxrdp dbus-x11 xvfb xauth python3-cryptography fontconfig fonts-noto-cjk fonts-noto-color-emoji
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xfce4-session xfconf xfce4-terminal xrdp xorgxrdp dbus-x11 xvfb xauth python3-cryptography fontconfig fonts-noto-cjk fonts-noto-color-emoji pipewire pipewire-pulse wireplumber pulseaudio-utils libpipewire-0.3-dev libspa-0.2-dev autoconf automake autoconf-archive libtool pkg-config make gcc ffmpeg python3-websocket
   sudo systemctl stop xrdp
   sudo fc-cache -f
   fc-match ":lang=zh-cn" | tee "$RUNNER_TEMP/chinese-font-check.txt"
   grep -qi "Noto.*CJK" "$RUNNER_TEMP/chinese-font-check.txt"
   curl -fLsS --retry 3 https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb
   sudo apt-get install -y /tmp/chrome.deb
+  curl -fLsS --retry 3 https://codeload.github.com/neutrinolabs/pipewire-module-xrdp/tar.gz/a6e268b17093f8aab4e0fed9dcb23eaf87f7101c -o /tmp/pipewire-xrdp.tar.gz
+  mkdir -p /tmp/pipewire-xrdp
+  tar -xzf /tmp/pipewire-xrdp.tar.gz --strip-components=1 -C /tmp/pipewire-xrdp
+  (cd /tmp/pipewire-xrdp; ./bootstrap; ./configure --prefix=/usr; make -j2; sudo make install)
+  test -f "$(pkg-config --variable=moduledir libpipewire-0.3)/libpipewire-module-xrdp.so"
   sudo useradd -m -s /bin/bash chromeuser
   test -n "$DESKTOP_PASSWORD"
   printf 'chromeuser:%s\n' "$DESKTOP_PASSWORD" | sudo chpasswd
@@ -32,8 +37,21 @@ export XDG_DATA_DIRS=/usr/local/share:/usr/share
 export XDG_CURRENT_DESKTOP=XFCE
 export XDG_SESSION_DESKTOP=xfce
 export DESKTOP_SESSION=xfce
-exec dbus-run-session -- /usr/bin/startxfce4
+exec dbus-run-session -- /usr/local/bin/linux-desktop-session
 SESSION
+  sudo tee /usr/local/bin/linux-desktop-session >/dev/null <<'AUDIO'
+#!/bin/sh
+if ! pw-cli quit >/dev/null 2>&1; then
+  pipewire >> "$HOME/.cache/pipewire.log" 2>&1 &
+  sleep 1
+fi
+if ! pactl info >/dev/null 2>&1; then
+  pipewire-pulse >> "$HOME/.cache/pipewire-pulse.log" 2>&1 &
+fi
+wireplumber >> "$HOME/.cache/wireplumber.log" 2>&1 &
+exec /usr/bin/startxfce4
+AUDIO
+  sudo chmod 755 /usr/local/bin/linux-desktop-session
   sudo chmod 755 /home/chromeuser/.xsession
   sudo install -d -m 700 -o chromeuser -g chromeuser "/run/user/$(id -u chromeuser)"
   printf '#!/bin/sh\nexec /home/chromeuser/.xsession\n' | sudo tee /etc/xrdp/startwm.sh >/dev/null
@@ -81,11 +99,13 @@ text/html=linux-chrome.desktop
 MIME
   sudo --preserve-env=GH_TOKEN,CACHE_REPO,CACHE_KEY python3 .github/scripts/linux-chrome-cache.py restore
   sudo chown -R chromeuser:chromeuser /home/chromeuser
+  ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 20 -c:v libx264 -threads 2 -preset ultrafast -crf 24 -pix_fmt yuv420p -c:a aac /tmp/test1080p.mp4
+  chmod 644 /tmp/test1080p.mp4
   touch "$RUNNER_TEMP/linux-chrome-ready"
   ;;
 verify)
   # Exercise the same startup file with intentionally invalid inherited XDG settings.
-  sudo -u chromeuser timeout 40 xvfb-run -a sh -c '
+  sudo -u chromeuser timeout 110 xvfb-run -a sh -c '
     set -e
     export XDG_CONFIG_DIRS=/invalid-inherited-config
     "$HOME/.xsession" > "$HOME/desktop-test.log" 2>&1 &
@@ -97,6 +117,10 @@ verify)
     dbus-run-session -- exo-open --launch WebBrowser about:blank
     sleep 5
     curl --fail --silent http://127.0.0.1:9222/json/version | grep -q "Chrome/"
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    pactl info | grep "Server Name"
+    python3 "$GITHUB_WORKSPACE/.github/scripts/linux-video-benchmark.py"
+
 
   ' || { sudo cat /home/chromeuser/desktop-test.log; sudo tail -n 40 /home/chromeuser/.cache/chrome-launch.log || true; exit 1; }
   # Close Chrome cleanly before ending the graphical test session.
