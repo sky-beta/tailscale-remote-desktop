@@ -26,7 +26,12 @@ serve)
   sudo sed -i "0,/^port=3389/s//port=tcp:\/\/$ip:3389/" /etc/xrdp/xrdp.ini
   sudo systemctl unmask xrdp.service
   sudo systemctl restart xrdp
-  sudo ss -ltnp | grep "$ip:3389"
+  ready=0
+  for attempt in $(seq 1 30); do
+    if sudo ss -ltnp | grep -F "$ip:3389"; then ready=1; break; fi
+    sleep 2
+  done
+  if [[ "$ready" != 1 ]]; then sudo journalctl -u xrdp --no-pager -n 40; exit 1; fi
   printf '### Linux Chrome desktop\n- Tailscale IP: `%s`\n- RDP user: `chromeuser`\n- System: Ubuntu 24.04 + XFCE + Chrome\n' "$ip" >> "$GITHUB_STEP_SUMMARY"
   end=$(( $(date +%s) + ${2:-120} * 60 ))
   while (( $(date +%s) < end )); do sleep 30; done
