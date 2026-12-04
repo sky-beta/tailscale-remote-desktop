@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Address = '',
     [switch]$UpdatePassword,
     [switch]$CheckOnly
@@ -182,6 +182,13 @@ redirectclipboard:i:1
 audiomode:i:0
 audioqualitymode:i:1
 audiocapturemode:i:0
+compression:i:1
+networkautodetect:i:1
+bandwidthautodetect:i:1
+bitmapcachepersistenable:i:1
+disable wallpaper:i:1
+disable full window drag:i:1
+disable menu anims:i:1
 gatewayusagemethod:i:0
 "@ | Set-Content -LiteralPath $rdp -Encoding Unicode
     Start-Process (Join-Path $env:SystemRoot 'System32\mstsc.exe') -ArgumentList "`"$rdp`""
