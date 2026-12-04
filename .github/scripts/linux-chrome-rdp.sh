@@ -36,8 +36,46 @@ SESSION
   printf '#!/bin/sh\nexec /home/chromeuser/.xsession\n' | sudo tee /etc/xrdp/startwm.sh >/dev/null
   sudo chmod 755 /etc/xrdp/startwm.sh
   test -f /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml
-  sudo install -d -o chromeuser -g chromeuser /home/chromeuser/.config/autostart
-  printf '[Desktop Entry]\nType=Application\nName=Chrome\nExec=google-chrome-stable --password-store=basic --no-first-run\n' | sudo tee /home/chromeuser/.config/autostart/chrome.desktop >/dev/null
+  sudo install -d -o chromeuser -g chromeuser /home/chromeuser/.config/autostart /home/chromeuser/.config/xfce4 /home/chromeuser/.local/share/applications /home/chromeuser/Desktop
+  sudo tee /usr/local/bin/linux-chrome >/dev/null <<'BROWSER'
+#!/bin/sh
+export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CACHE_HOME="$HOME/.cache"
+mkdir -p "$XDG_CACHE_HOME"
+exec /usr/bin/google-chrome-stable --password-store=basic --no-first-run --disable-dev-shm-usage --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 "$@" >> "$XDG_CACHE_HOME/chrome-launch.log" 2>&1
+BROWSER
+  sudo chmod 755 /usr/local/bin/linux-chrome
+  sudo tee /usr/share/xfce4/helpers/linux-chrome.desktop >/dev/null <<'HELPER'
+[Desktop Entry]
+Version=1.0
+Type=X-XFCE-Helper
+Name=Google Chrome
+Icon=google-chrome
+X-XFCE-Category=WebBrowser
+X-XFCE-Commands=/usr/local/bin/linux-chrome;
+X-XFCE-CommandsWithParameter=/usr/local/bin/linux-chrome "%s";
+HELPER
+  printf 'WebBrowser=linux-chrome\n' | sudo tee /home/chromeuser/.config/xfce4/helpers.rc >/dev/null
+  sudo tee /home/chromeuser/.local/share/applications/linux-chrome.desktop >/dev/null <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Google Chrome
+Exec=/usr/local/bin/linux-chrome %U
+Icon=google-chrome
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+DESKTOP
+  sudo cp /home/chromeuser/.local/share/applications/linux-chrome.desktop /home/chromeuser/.config/autostart/chrome.desktop
+  sudo cp /home/chromeuser/.local/share/applications/linux-chrome.desktop /home/chromeuser/Desktop/Chrome.desktop
+  sudo chmod 755 /home/chromeuser/Desktop/Chrome.desktop
+  sudo tee /home/chromeuser/.config/mimeapps.list >/dev/null <<'MIME'
+[Default Applications]
+x-scheme-handler/http=linux-chrome.desktop
+x-scheme-handler/https=linux-chrome.desktop
+text/html=linux-chrome.desktop
+MIME
   sudo --preserve-env=GH_TOKEN,CACHE_REPO,CACHE_KEY python3 .github/scripts/linux-chrome-cache.py restore
   sudo chown -R chromeuser:chromeuser /home/chromeuser
   touch "$RUNNER_TEMP/linux-chrome-ready"
@@ -52,10 +90,14 @@ verify)
     pgrep -u "$(id -u)" -x xfce4-session >/dev/null
     pgrep -u "$(id -u)" -x xfwm4 >/dev/null
     pgrep -u "$(id -u)" -x xfdesktop >/dev/null
-  ' || { sudo cat /home/chromeuser/desktop-test.log; exit 1; }
+    dbus-run-session -- exo-open --launch WebBrowser about:blank
+    sleep 5
+    curl --fail --silent http://127.0.0.1:9222/json/version | grep -q "Chrome/"
+
+  ' || { sudo cat /home/chromeuser/desktop-test.log; sudo tail -n 40 /home/chromeuser/.cache/chrome-launch.log || true; exit 1; }
   sudo pkill -TERM -u chromeuser || true
   sleep 3
-  echo 'XFCE session, window manager and desktop verified'
+  echo 'XFCE desktop and default Chrome launch verified through browser endpoint'
   ;;
 serve)
   ip=$(tailscale ip -4)
