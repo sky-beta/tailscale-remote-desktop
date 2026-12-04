@@ -1,0 +1,57 @@
+name: Chrome RDP (on demand)
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: 桌面可用时长（分钟；结束前自动保存会话）
+        type: choice
+        options: ['30', '60', '120', '240', '330']
+        default: '120'
+      verify_only:
+        description: 仅测试 Chrome 会话加密与恢复，不开放 RDP
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: chrome-rdp-single-profile
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: pwsh
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      CHROME_CACHE_REPO: ${{ vars.CHROME_RDP_CACHE_REPO }}
+      CHROME_CACHE_KEY: ${{ secrets.CHROME_RDP_CACHE_KEY }}
+      GH_TOKEN: ${{ secrets.CHROME_RDP_CACHE_TOKEN }}
+      CHROME_PROFILE: C:\ChromeRdpProfile
+      DESKTOP_MINUTES: ${{ inputs.duration_minutes }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare Chrome and check private cache
+        run: .github/scripts/chrome-rdp.ps1 -Mode Prepare
+      - name: Verify encrypted session round trip
+        if: inputs.verify_only
+        run: .github/scripts/chrome-rdp.ps1 -Mode Verify
+      - name: Connect private RDP network
+        if: ${{ !inputs.verify_only }}
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          hostname: chrome-rdp-${{ github.run_id }}
+          args: --accept-dns=false --accept-routes=false
+      - name: Restore browser and configure RDP
+        if: ${{ !inputs.verify_only }}
+        env:
+          DESKTOP_PASSWORD: ${{ secrets.WINDOWS_DESKTOP_PASSWORD }}
+        run: .github/scripts/chrome-rdp.ps1 -Mode Restore
+      - name: Keep desktop available and checkpoint session
+        if: ${{ !inputs.verify_only }}
+        run: .github/scripts/chrome-rdp.ps1 -Mode Serve
+      - name: Save final session and close RDP
+        if: ${{ always() && !inputs.verify_only }}
+        timeout-minutes: 10
+        run: .github/scripts/chrome-rdp.ps1 -Mode Finalize
