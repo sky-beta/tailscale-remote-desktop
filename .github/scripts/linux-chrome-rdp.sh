@@ -99,6 +99,7 @@ text/html=linux-chrome.desktop
 MIME
   sudo --preserve-env=GH_TOKEN,CACHE_REPO,CACHE_KEY python3 .github/scripts/linux-chrome-cache.py restore
   sudo chown -R chromeuser:chromeuser /home/chromeuser
+  sudo install -m 644 .github/scripts/linux-video-benchmark.py /usr/local/lib/linux-video-benchmark.py
   ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 20 -c:v libx264 -threads 2 -preset ultrafast -crf 24 -pix_fmt yuv420p -c:a aac /tmp/test1080p.mp4
   chmod 644 /tmp/test1080p.mp4
   touch "$RUNNER_TEMP/linux-chrome-ready"
@@ -113,13 +114,13 @@ verify)
     pgrep -u "$(id -u)" -x xfce4-session >/dev/null
     pgrep -u "$(id -u)" -x xfwm4 >/dev/null
     pgrep -u "$(id -u)" -x xfdesktop >/dev/null
-    export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CONFIG_DIRS=/etc/xdg
+    export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CONFIG_DIRS=/etc/xdg XDG_RUNTIME_DIR="/run/user/$(id -u)"
     dbus-run-session -- exo-open --launch WebBrowser about:blank
     sleep 5
     curl --fail --silent http://127.0.0.1:9222/json/version | grep -q "Chrome/"
     export XDG_RUNTIME_DIR="/run/user/$(id -u)"
     pactl info | grep "Server Name"
-    python3 "$GITHUB_WORKSPACE/.github/scripts/linux-video-benchmark.py"
+    python3 /usr/local/lib/linux-video-benchmark.py
 
 
   ' || { sudo cat /home/chromeuser/desktop-test.log; sudo tail -n 40 /home/chromeuser/.cache/chrome-launch.log || true; exit 1; }
