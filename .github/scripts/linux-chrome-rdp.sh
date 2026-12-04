@@ -46,7 +46,7 @@ export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_CACHE_HOME="$HOME/.cache"
 mkdir -p "$XDG_CACHE_HOME"
-exec /usr/bin/google-chrome-stable --user-data-dir="$HOME/.config/linux-chrome-profile" --password-store=basic --no-first-run --disable-dev-shm-usage --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 "$@" >> "$XDG_CACHE_HOME/chrome-launch.log" 2>&1
+exec /usr/bin/google-chrome-stable --user-data-dir="$HOME/.config/linux-chrome-profile" --password-store=basic --no-first-run --disable-dev-shm-usage --disable-gpu --ozone-platform=x11 --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 "$@" >> "$XDG_CACHE_HOME/chrome-launch.log" 2>&1
 BROWSER
   sudo chmod 755 /usr/local/bin/linux-chrome
   sudo tee /usr/share/xfce4/helpers/linux-chrome.desktop >/dev/null <<'HELPER'
@@ -99,8 +99,29 @@ verify)
     curl --fail --silent http://127.0.0.1:9222/json/version | grep -q "Chrome/"
 
   ' || { sudo cat /home/chromeuser/desktop-test.log; sudo tail -n 40 /home/chromeuser/.cache/chrome-launch.log || true; exit 1; }
+  # Close Chrome cleanly before ending the graphical test session.
+  sudo -u chromeuser python3 - <<'CLOSE'
+import json, urllib.request, socket, base64, os, struct
+try:
+    info=json.load(urllib.request.urlopen('http://127.0.0.1:9222/json/version',timeout=3))
+    from urllib.parse import urlsplit
+    u=urlsplit(info['webSocketDebuggerUrl'])
+    sock=socket.create_connection((u.hostname,u.port),timeout=3)
+    key=base64.b64encode(os.urandom(16)).decode()
+    sock.sendall((f'GET {u.path} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
+    response=sock.recv(4096)
+    if b' 101 ' not in response: raise RuntimeError('Browser close handshake failed')
+    payload=b'{"id":1,"method":"Browser.close"}'
+    mask=os.urandom(4)
+    sock.sendall(bytes([0x81,0x80|len(payload)])+mask+bytes(v^mask[i%4] for i,v in enumerate(payload)))
+    sock.close()
+except Exception as e:
+    print('Graceful browser close unavailable:',type(e).__name__)
+CLOSE
+  sleep 3
   sudo pkill -TERM -u chromeuser || true
   sleep 3
+  free -h
   echo 'XFCE desktop and default Chrome launch verified through browser endpoint'
   ;;
 serve)
