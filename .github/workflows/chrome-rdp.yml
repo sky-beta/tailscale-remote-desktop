@@ -42,7 +42,7 @@ jobs:
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
           hostname: chrome-rdp-${{ github.run_id }}
-          args: --accept-dns=false --accept-routes=false
+          args: --accept-dns=false
       - name: Restore browser and configure RDP
         if: ${{ !inputs.verify_only }}
         env:

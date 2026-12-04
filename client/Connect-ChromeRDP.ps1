@@ -1,10 +1,9 @@
-﻿param(
+param(
     [string]$Address = '',
     [switch]$UpdatePassword,
     [switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
-$workflowUrl = 'https://github.com/sky-beta/tailscale-remote-desktop/actions/workflows/chrome-rdp.yml'
 $passwordFile = Join-Path $PSScriptRoot 'rdp-password.dpapi'
 $userName = 'runneradmin'
 
@@ -33,6 +32,71 @@ function Find-ChromeDesktop([string]$Tailscale) {
         foreach ($ip in $peer.TailscaleIPs) { if (Test-TailnetAddress $ip) { return $ip } }
     }
     return ''
+}
+function Test-RdpReady([string]$Ip) {
+    $probe = New-Object Net.Sockets.TcpClient
+    try {
+        $pending = $probe.BeginConnect($Ip,3389,$null,$null)
+        if (!$pending.AsyncWaitHandle.WaitOne(1500)) { return $false }
+        $probe.EndConnect($pending)
+        return $probe.Connected
+    } catch { return $false } finally { $probe.Close() }
+}
+function Get-GitHubCli {
+    $command = Get-Command gh.exe -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $path = Join-Path $env:ProgramFiles 'GitHub CLI\gh.exe'
+    if (Test-Path -LiteralPath $path) { return $path }
+    throw '未找到本机连接组件 gh.exe，请先安装并登录 GitHub CLI。'
+}
+function Read-DesktopRuns([string]$Gh) {
+    $result = @(& $Gh run list --repo sky-beta/tailscale-remote-desktop --workflow chrome-rdp.yml --limit 10 --json databaseId,status,conclusion,createdAt,url 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw '无法读取远程机器状态，请确认本机 GitHub CLI 已登录并有仓库访问权限。' }
+    return @(($result -join "`n") | ConvertFrom-Json)
+}
+function Wait-ChromeDesktop([string]$Tailscale) {
+    $gh = $null
+    $requested = $false
+    $previousRunIds = @()
+    $requestedAt = [DateTimeOffset]::MinValue
+    $deadline = [DateTimeOffset]::UtcNow.AddMinutes(12)
+    $lastCheck = [DateTimeOffset]::MinValue
+    while ([DateTimeOffset]::UtcNow -lt $deadline) {
+        $ip = Find-ChromeDesktop $Tailscale
+        if ($ip -and (Test-RdpReady $ip)) { return $ip }
+        if (([DateTimeOffset]::UtcNow - $lastCheck).TotalSeconds -ge 15) {
+            $lastCheck = [DateTimeOffset]::UtcNow
+            if (!$gh) { $gh = Get-GitHubCli }
+            $runs = @(Read-DesktopRuns $gh)
+            $active = @($runs | Where-Object { $_.status -in @('queued','in_progress','waiting','pending','requested') })
+            if ($active.Count -gt 0) {
+                Write-Host '远程机器正在准备，等待 Tailscale 和 RDP 就绪…'
+            } elseif (!$requested) {
+                Write-Host '正在自动准备 Chrome 远程桌面…'
+                $previousRunIds = @($runs | ForEach-Object { [string]$_.databaseId })
+                $requestedAt = [DateTimeOffset]::UtcNow
+                $output = @(& $gh workflow run chrome-rdp.yml --repo sky-beta/tailscale-remote-desktop --ref main -f verify_only=false -f duration_minutes=120 2>&1)
+                $dispatchExit = $LASTEXITCODE
+                $requested = $true
+                if ($dispatchExit -ne 0) {
+                    Start-Sleep -Seconds 5
+                    $seen = @(Read-DesktopRuns $gh | Where-Object { [string]$_.databaseId -notin $previousRunIds })
+                    if ($seen.Count -eq 0) { throw '远程机器启动请求尚未确认，已停止重复创建；请稍后重新双击。' }
+                }
+            } else {
+                $own = @($runs | Where-Object { [string]$_.databaseId -notin $previousRunIds })
+                if ($own.Count -gt 0 -and $own[0].status -eq 'completed') {
+                    throw ('远程机器准备失败或已经停止：' + $own[0].url)
+                }
+                if (([DateTimeOffset]::UtcNow - $requestedAt).TotalSeconds -gt 120 -and $own.Count -eq 0) {
+                    throw '没有找到刚启动的远程机器，已停止重复创建。'
+                }
+                Write-Host '正在等待远程机器上线…'
+            }
+        }
+        Start-Sleep -Seconds 5
+    }
+    throw '远程机器准备超时；请确认本机和远端在同一个 Tailscale 网络。'
 }
 function Get-SavedPassword {
     if (!$UpdatePassword -and (Test-Path -LiteralPath $passwordFile)) {
@@ -94,20 +158,7 @@ try {
         Write-Output '检查通过：Tailscale 已安装，本机加密密码可读取；未启动工作流或远程桌面。'
         exit 0
     }
-    if (!$Address) {
-        $Address = Find-ChromeDesktop $tailscale
-        if (!$Address) {
-            Write-Host '未发现在线 Chrome 桌面。请在打开的工作流页面点击 Run workflow，不要勾选 verify_only。'
-            Start-Process $workflowUrl
-            Write-Host '正在等待桌面进入同一 Tailscale 网络，最长等待 12 分钟；Ctrl+C 可停止。'
-            $deadline = [DateTimeOffset]::UtcNow.AddMinutes(12)
-            while (!$Address -and [DateTimeOffset]::UtcNow -lt $deadline) {
-                Start-Sleep -Seconds 5
-                $Address = Find-ChromeDesktop $tailscale
-            }
-        }
-    }
-    if (!$Address) { throw '仍未发现在线桌面。确认工作流运行成功、verify_only 未勾选，并且两端位于同一 Tailscale 网络。' }
+    if (!$Address) { $Address = Wait-ChromeDesktop $tailscale }
     if (!(Test-TailnetAddress $Address)) { throw '只允许使用 Tailscale 的 100.64.0.0/10 地址，不会把保存的凭据发送到公网 IP。' }
     Write-Host "正在连接 $Address，账号 $userName；自动填入本机加密保存的密码。"
     $test = [Net.Sockets.TcpClient]::new()
