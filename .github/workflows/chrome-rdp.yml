@@ -46,7 +46,7 @@ jobs:
       - name: Restore browser and configure RDP
         if: ${{ !inputs.verify_only }}
         env:
-          DESKTOP_PASSWORD: ${{ secrets.WINDOWS_DESKTOP_PASSWORD }}
+          DESKTOP_PASSWORD: ${{ secrets.CHROME_RDP_DESKTOP_PASSWORD }}
         run: .github/scripts/chrome-rdp.ps1 -Mode Restore
       - name: Keep desktop available and checkpoint session
         if: ${{ !inputs.verify_only }}

@@ -276,7 +276,7 @@ function Restore-Browser {
     } finally { Stop-Chrome }
 }
 function Configure-Desktop {
-    if (!$env:DESKTOP_PASSWORD) { throw 'WINDOWS_DESKTOP_PASSWORD is missing.' }
+    if (!$env:DESKTOP_PASSWORD) { throw 'CHROME_RDP_DESKTOP_PASSWORD is missing.' }
     Set-LocalUser -Name 'runneradmin' -Password (ConvertTo-SecureString $env:DESKTOP_PASSWORD -AsPlainText -Force)
     Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
     Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 1
@@ -299,7 +299,7 @@ function Configure-Desktop {
 ## Chrome 远程桌面已就绪
 - RDP 地址：``$address``
 - 用户名：``runneradmin``
-- 密码：使用已配置的 WINDOWS_DESKTOP_PASSWORD
+- 密码：使用已配置的 CHROME_RDP_DESKTOP_PASSWORD
 - 先将 RDP 客户端设备加入同一 Tailscale 网络。
 - Chrome 将在登录桌面后自动打开，也可点击桌面 Chrome Session。
 - 每 5 分钟加密保存会话；无定时和自动重启，结束后需手动再次启动。
