@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Address = '',
     [switch]$UpdatePassword,
     [switch]$CheckOnly
@@ -52,7 +52,8 @@ function Get-GitHubCli {
 function Read-DesktopRuns([string]$Gh) {
     $result = @(& $Gh run list --repo sky-beta/tailscale-remote-desktop --workflow chrome-rdp.yml --limit 10 --json databaseId,status,conclusion,createdAt,url 2>&1)
     if ($LASTEXITCODE -ne 0) { throw '无法读取远程机器状态，请确认本机 GitHub CLI 已登录并有仓库访问权限。' }
-    return @(($result -join "`n") | ConvertFrom-Json)
+    $parsedRuns = ($result -join "`n") | ConvertFrom-Json
+    foreach ($run in $parsedRuns) { Write-Output $run }
 }
 function Wait-ChromeDesktop([string]$Tailscale) {
     $gh = $null
