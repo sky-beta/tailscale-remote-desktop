@@ -16,6 +16,14 @@ install)
   sudo tee /home/chromeuser/.xsession >/dev/null <<'SESSION'
 #!/bin/sh
 unset DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+export HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
+export USER="$(id -un)"
+export LOGNAME="$USER"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CACHE_HOME="$HOME/.cache"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
 export XDG_CONFIG_DIRS=/etc/xdg
 export XDG_DATA_DIRS=/usr/local/share:/usr/share
 export XDG_CURRENT_DESKTOP=XFCE
@@ -24,6 +32,9 @@ export DESKTOP_SESSION=xfce
 exec dbus-run-session -- /usr/bin/startxfce4
 SESSION
   sudo chmod 755 /home/chromeuser/.xsession
+  sudo install -d -m 700 -o chromeuser -g chromeuser "/run/user/$(id -u chromeuser)"
+  printf '#!/bin/sh\nexec /home/chromeuser/.xsession\n' | sudo tee /etc/xrdp/startwm.sh >/dev/null
+  sudo chmod 755 /etc/xrdp/startwm.sh
   test -f /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml
   sudo install -d -o chromeuser -g chromeuser /home/chromeuser/.config/autostart
   printf '[Desktop Entry]\nType=Application\nName=Chrome\nExec=google-chrome-stable --password-store=basic --no-first-run\n' | sudo tee /home/chromeuser/.config/autostart/chrome.desktop >/dev/null
@@ -34,6 +45,7 @@ SESSION
 verify)
   # Exercise the same startup file with intentionally invalid inherited XDG settings.
   sudo -u chromeuser timeout 40 xvfb-run -a sh -c '
+    set -e
     export XDG_CONFIG_DIRS=/invalid-inherited-config
     "$HOME/.xsession" > "$HOME/desktop-test.log" 2>&1 &
     sleep 15
